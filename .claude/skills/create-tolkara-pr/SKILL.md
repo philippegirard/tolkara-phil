@@ -30,7 +30,13 @@ screenshots the user attached. Ask only if the feature is ambiguous.
 
 ## 2. Make the clean branch
 
-- `git switch -c core/<feature> upstream/main`, then `git cherry-pick` the
+- **Branch name: `core/phil-<feature>`**, lowercase words joined by hyphens
+  (`core/phil-run-lock`). Not `phil/<feature>`: the fork has a branch named
+  `phil`, so git cannot also hold `phil/…`. The PR shows it as
+  `philippegirard:core/phil-<feature>`. (The first two Tolkara PRs, #13 and
+  #14, kept `core/paste-button` and `core/wow-update`: renaming a PR's
+  branch would close it.)
+- `git switch -c core/phil-<feature> upstream/main`, then `git cherry-pick` the
   feature's commits (not the merge commits, not the index commits).
 - Check: `git diff --stat upstream/main..HEAD` lists only the feature's
   files, and `git diff upstream/main..HEAD | grep -i -E "phil|PHIL_FEATURES|DEVICE_BRANCH|tolkara-phil"` finds nothing.
@@ -47,7 +53,7 @@ screenshots the user attached. Ask only if the feature is ambiguous.
 
 ## 3. Test on the clean branch itself
 
-Run on `core/<feature>`, not only on the fork, and keep each command's real
+Run on `core/phil-<feature>`, not only on the fork, and keep each command's real
 result:
 
 - The feature's own tests, built as `tools/test_emulation.sh` builds them
@@ -138,12 +144,12 @@ claim backed by a test or by the owner's device report.
 
 ## 6. Open it
 
-- `git push -u origin core/<feature>`, then
-  `gh pr create --draft --repo tolkara/tolkara --base main --head philippegirard:core/<feature> --title … --body-file …`.
+- `git push -u origin core/phil-<feature>`, then
+  `gh pr create --draft --repo tolkara/tolkara --base main --head philippegirard:core/phil-<feature> --title … --body-file …`.
   Maintainer edits stay allowed (the default).
 - Give the owner the link and a short summary of what was stripped, scoped,
   tested and blacked out. Mark it ready (`gh pr ready <n> --repo tolkara/tolkara`)
   only when the owner says so. Never push to `upstream`.
 - The maintainer (kh4rit) often pushes fixes onto the PR branch before
-  merging: pull `core/<feature>` before changing it again. After an upstream
+  merging: pull `core/phil-<feature>` before changing it again. After an upstream
   merge, the owner syncs `main` and `phil` is rebased onto it (`AGENTS.md`).
