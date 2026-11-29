@@ -14,7 +14,13 @@ screenshots the user attached. Ask only if the feature is ambiguous.
 
 ## 1. Find exactly what belongs upstream
 
-- `git fetch origin && git fetch upstream`. Find the feature's own commits
+- Fetch both remotes, as two commands: `git fetch origin`, then
+  `git fetch upstream` (`git fetch origin upstream` would fetch a branch
+  named `upstream` from the fork).
+- Look for an existing Tolkara PR first:
+  `gh pr list --repo tolkara/tolkara --state all --search "<feature words>"`.
+  If one exists, update it rather than opening another.
+- Find the feature's own commits
   on `phil` (its fork PR's commits: `gh pr view <n> --repo philippegirard/tolkara-phil --json commits`).
 - **Strip everything fork-only.** Never take, upstream:
   - `PHIL_FEATURES.md` and its index commits;
@@ -36,7 +42,9 @@ screenshots the user attached. Ask only if the feature is ambiguous.
   `philippegirard:core/phil-<feature>`. (The first two Tolkara PRs, #13 and
   #14, kept `core/paste-button` and `core/wow-update`: renaming a PR's
   branch would close it.)
-- `git switch -c core/phil-<feature> upstream/main`, then `git cherry-pick` the
+- `git switch --no-track -c core/phil-<feature> upstream/main` (without
+  `--no-track` the branch would track `upstream`, and a bare `git push` would
+  aim there), then `git cherry-pick` the
   feature's commits (not the merge commits, not the index commits).
 - Check: `git diff --stat upstream/main..HEAD` lists only the feature's
   files, and `git diff upstream/main..HEAD | grep -i -E "phil|PHIL_FEATURES|DEVICE_BRANCH|tolkara-phil"` finds nothing.
@@ -58,9 +66,12 @@ result:
 
 - The feature's own tests, built as `tools/test_emulation.sh` builds them
   (ASan/UBSan, `-Wall -Wextra -Werror`), and the suites around them:
-  - touch or keyboard: `tools/test_translation_sim.sh` and
-    `tools/test_touch_controls_ui.sh --self-test` on an iPhone **and**
-    `SIMULATOR="iPad Pro 13-inch (M5)"`;
+  - touch or keyboard: **both** `tools/test_translation_sim.sh` and
+    `tools/test_touch_controls_ui.sh --self-test`, **each on both**
+    `SIMULATOR="iPhone 17 Pro"` and `SIMULATOR="iPad Pro 13-inch (M5)"`
+    (their defaults differ: the first runs on an iPad, the second on an
+    iPhone). Where `xcrun simctl list devices available` shows two simulators
+    with one name (two iOS runtimes), pass the UDID, or say which runtime ran;
   - launcher or downloads: `test_game_download`, `test_app_library`, `test_steam_download`;
   - profiles: `python3 -m unittest tests/test_profile.py`, `tools/check_profile.py`
     on every profile, `tools/test_management.sh`.
@@ -69,31 +80,52 @@ result:
 - `tools/test_emulation.sh` is the suite `CONTRIBUTING.md` requires. If it
   fails in code the PR does not touch (it stopped at `test_bc_textures`, BC7
   against the Mac GPU, on macOS 27.2.1), say so plainly and name the
-  directory the PR does not touch. Never claim a result you did not see.
+  directory the PR does not touch. The script stops at the first failure,
+  so the steps after it did not run: say so, and name them. Never claim a
+  result you did not see.
+- Report compiler warnings as they are. The xcodebuild line above does not
+  turn warnings into errors, so never write "with warnings as errors" for
+  it; name any warning it prints and whether the PR touches that file.
 - Device results come only from the owner, with device, iOS version,
   execution mode, game build and date (the fork PR's "On the device"
-  section). Never add results the owner did not report.
+  section, and what the owner says now). Never add results the owner did not
+  report, even ones the fork PR's wording implies. Behaviour checked only in
+  the simulator goes under "Not yet tested" as "on the device: …".
 
 ## 4. Screenshots
 
 Only the owner's screenshots, never invented ones.
 
+- **Find the real pixel size first:** `sips -g pixelWidth -g pixelHeight IN`.
+  Rectangles are in those pixels, never in a scaled-down preview's.
+  `annotate` reads PNG, JPEG, HEIC and the WebP that pasted screenshots
+  arrive as.
 - **Black out all personal details** before anything is published: email
-  and account names, the character's name and guild (unit frames, name
-  plates), other players' names, chat (all of it: it names players), Battle
-  tags, friends lists, and anything else that could find the owner in or out
-  of the game. Zone, map and UI are fine.
+  and account names, the character's name and guild (unit frames), every
+  name plate (players', and NPCs' too unless the NPC is the point of the
+  screenshot), other players' names, chat (all of it, with its tabs and edit
+  box: it names players), Battle tags, friends lists, and anything else that
+  could find the owner in or out of the game. Zone, map, quests and UI are fine.
 - **Draw a red box around the feature** the screenshot shows.
 - Tool, in this skill: compile once with
-  `xcrun swiftc -O .claude/skills/create-tolkara-pr/scripts/annotate.swift -o <scratchpad>/annotate`,
+  `xcrun swiftc -O <skill folder>/scripts/annotate.swift -o <scratchpad>/annotate`,
+  where `<skill folder>` is where this skill was loaded from. When it is not
+  in the checkout (the branch that adds it is not merged), take it from git:
+  `git show phil:.claude/skills/create-tolkara-pr/scripts/annotate.swift > <scratchpad>/annotate.swift`
+  (or the skill's own branch),
   then `annotate IN OUT --black X Y W H ... --box X Y W H ...` (pixels from
   the top left; writes PNG).
 - **Look at the result** (Read the PNG, and crop around each black-out with
   `sips -c H W --cropOffset Y X`) until no letter of a name or chat line
   shows. Tell the owner what was blacked out.
-- Publish on the fork's `pr-assets` branch (an orphan branch with only
-  `screenshots/`), from a temporary worktree, as
-  `screenshots/<feature>-<what>.png`; push; link with the commit-pinned
+- Publish on the fork's `pr-assets` branch (an orphan branch: a short
+  `README.md` and `screenshots/`), from a temporary worktree
+  (`git worktree add <scratchpad>/pr-assets origin/pr-assets`, then a local
+  branch, `git push origin HEAD:pr-assets`), as
+  `screenshots/<feature>-<what>.png`. Use a new file name: never overwrite a
+  file an open PR may link to. Commit message: `Screenshot for the <feature>
+  pull request (<what> blacked out)` with the usual attribution trailer.
+  Link with the commit-pinned
   `https://raw.githubusercontent.com/philippegirard/tolkara-phil/<sha>/screenshots/<file>.png`
   and check each link answers 200. Never commit screenshots to a code branch.
 
@@ -150,6 +182,8 @@ claim backed by a test or by the owner's device report.
 - Give the owner the link and a short summary of what was stripped, scoped,
   tested and blacked out. Mark it ready (`gh pr ready <n> --repo tolkara/tolkara`)
   only when the owner says so. Never push to `upstream`.
+- Finish clean: `git switch phil`, `git worktree remove` every temporary
+  worktree, and a clean `git status`.
 - The maintainer (kh4rit) often pushes fixes onto the PR branch before
   merging: pull `core/phil-<feature>` before changing it again. After an upstream
   merge, the owner syncs `main` and `phil` is rebased onto it (`AGENTS.md`).
