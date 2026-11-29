@@ -100,12 +100,13 @@ Only the owner's screenshots, never invented ones.
   Rectangles are in those pixels, never in a scaled-down preview's.
   `annotate` reads PNG, JPEG, HEIC and the WebP that pasted screenshots
   arrive as.
-- **Black out all personal details** before anything is published: email
-  and account names, the character's name and guild (unit frames), every
-  name plate (players', and NPCs' too unless the NPC is the point of the
-  screenshot), other players' names, chat (all of it, with its tabs and edit
-  box: it names players), Battle tags, friends lists, and anything else that
-  could find the owner in or out of the game. Zone, map, quests and UI are fine.
+- **Black out only what identifies the owner, and as little as possible.**
+  One small, tight black box over each of the owner's own identifiers: the
+  owner's character name (the unit frame, or a name plate over the owner's
+  character), and the owner's email, account or Battle tag where shown.
+  Nothing else: other players' and enemies' names, NPCs, chat, zone, map,
+  quests and UI stay visible. The owner asked for exactly this: one small
+  dark box over the in-game name, not over chat or name plates.
 - **Draw a red box around the feature** the screenshot shows.
 - Tool, in this skill: compile once with
   `xcrun swiftc -O <skill folder>/scripts/annotate.swift -o <scratchpad>/annotate`,
@@ -116,8 +117,8 @@ Only the owner's screenshots, never invented ones.
   then `annotate IN OUT --black X Y W H ... --box X Y W H ...` (pixels from
   the top left; writes PNG).
 - **Look at the result** (Read the PNG, and crop around each black-out with
-  `sips -c H W --cropOffset Y X`) until no letter of a name or chat line
-  shows. Tell the owner what was blacked out.
+  `sips -c H W --cropOffset Y X`) until no letter of the owner's name or
+  email shows and nothing else is covered. Tell the owner what was blacked out.
 - Publish on the fork's `pr-assets` branch (an orphan branch: a short
   `README.md` and `screenshots/`), from a temporary worktree
   (`git worktree add <scratchpad>/pr-assets origin/pr-assets`, then a local
@@ -174,14 +175,15 @@ iPad, other games, other regions or languages, anything the simulator cannot dri
 Write it as a reviewer would want: concrete, short sentences, no hype, every
 claim backed by a test or by the owner's device report.
 
-## 6. Open it
+## 6. Open it, ready for review
 
 - `git push -u origin core/phil-<feature>`, then
-  `gh pr create --draft --repo tolkara/tolkara --base main --head philippegirard:core/phil-<feature> --title … --body-file …`.
-  Maintainer edits stay allowed (the default).
+  `gh pr create --repo tolkara/tolkara --base main --head philippegirard:core/phil-<feature> --title … --body-file …`.
+  **Open it ready for review, never as a draft** (no `--draft`): the owner
+  wants it in the maintainer's queue at once. Maintainer edits stay allowed
+  (the default).
 - Give the owner the link and a short summary of what was stripped, scoped,
-  tested and blacked out. Mark it ready (`gh pr ready <n> --repo tolkara/tolkara`)
-  only when the owner says so. Never push to `upstream`.
+  tested and blacked out. Never push to `upstream`.
 - Finish clean: `git switch phil`, `git worktree remove` every temporary
   worktree, and a clean `git status`.
 - The maintainer (kh4rit) often pushes fixes onto the PR branch before
