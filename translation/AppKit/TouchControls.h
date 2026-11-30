@@ -19,9 +19,9 @@
 // iPhone Duo's status-bar strip is wider (84 points); the game gets the rest.
 #define AKTouchControlsColumnWidth 56.0
 // The column layouts' buttons, in this order: the left side's from the top
-// (keyboard, stick, trackpad, Shift, keys 6 to 0), then the right side's
-// (Escape, Tab, run lock, keys 1 to 5, Jump).
-enum { AKTouchLeftButtons = 9, AKTouchRightButtons = 9, AKTouchButtonCount = AKTouchLeftButtons + AKTouchRightButtons };
+// (keyboard, stick, trackpad, Shift, reading zoom, keys 6 to 0), then the
+// right side's (Escape, Tab, run lock, keys 1 to 5, Jump).
+enum { AKTouchLeftButtons = 10, AKTouchRightButtons = 9, AKTouchButtonCount = AKTouchLeftButtons + AKTouchRightButtons };
 // With two columns a side, each side's first two buttons (keyboard and stick;
 // Escape and Tab) stand in the outer column, at the top.
 enum { AKTouchOuterButtons = 2 };
@@ -35,7 +35,7 @@ typedef struct {
 // iPhone Duo's side strip (CGRectNull without one):
 // - With a strip: one column in it and one mirroring it at the other edge,
 //   both from the strip's top, as wide as the strip.
-// - Otherwise columns at both edges: one a side where nine buttons fit the
+// - Otherwise columns at both edges: one a side where ten buttons fit the
 //   height at full size (an iPad), else two (an iPhone on its side). Their
 //   rows stand in the middle of the height the safe area leaves, level on both
 //   sides, the shorter right side at the bottom so that Jump is beside key 0.
@@ -47,6 +47,15 @@ typedef struct {
 //   (an iPhone upright, a narrow iPad window).
 // Buttons are 44 points on a 52-point pitch, shrunk down to 34 on 40 to fit.
 AKTouchLayout AKTouchLayoutFor(CGSize size, UIEdgeInsets safe, CGRect strip);
+
+// Reading zoom: the game's view, `size` points, enlarged `scale` times around
+// `focus` (its coordinates), as a transform about the view's centre. The part
+// shown never runs past the view's edges: `visible` (optional) gets it, in the
+// view's coordinates, its middle the focus moved inside them.
+CGAffineTransform AKZoomTransform(CGSize size, CGFloat scale, CGPoint focus, CGRect *visible);
+// The zoom levels the magnifier's menu offers; the first is the default.
+extern const CGFloat AKZoomScales[4];
+extern NSString *const AKZoomScaleDefaultsKey;   // "AKTouchZoomScale"
 
 // Optional: the launcher's On-Screen Controls switch stores this Boolean.
 // Without a stored choice they are shown on iPhone and not on iPad.
@@ -88,6 +97,17 @@ double AKPointerSpeed(void);
 // steers; pulling it back turns the lock off, and so do leaving the app and
 // a layout without the button. Opening the iOS keyboard keeps it on.
 @property (nonatomic) BOOL runLocked;
+// Reading zoom (the magnifier, column layouts only), for small text: tapping it
+// and then the game enlarges the part around that point (zoomScale times, the
+// menu's level), so that a quest's text fills the screen. Touches, the pointer
+// and clicks still reach what is under the finger; dragging the magnifier
+// moves the part shown. Tapping it again shows the whole game. It only
+// transforms our view of the game: the game still draws, and is told, its
+// whole display. A layout change or one without the button ends it.
+@property (nonatomic, readonly) CGFloat zoomScale;   // 1: not zoomed
+@property (nonatomic, readonly) BOOL zoomPicking;   // waiting for the touch that says where
+- (void)zoomAt:(CGPoint)point;   // in the game view's coordinates
+- (void)endZoom;
 @property (nonatomic, readonly) BOOL keyboardVisible;
 // Where the buttons stand (AKTouchLayoutFor). In a column layout this view
 // covers the game's container, taking touches only on its buttons, which
