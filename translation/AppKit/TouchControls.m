@@ -284,12 +284,12 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
         _runButton.accessibilityHint = @"Holds W, forward, until tapped again: run while turning the camera or using the pointer. Pulling the stick back also stops.";
         _runButton.tag = -1;   // not a held key button
         [self updateRunButton];
-        // Reading zoom: tap to enlarge the part last chosen, hold to choose it.
+        // Reading zoom: tap or hold to enlarge the part last chosen and adjust it.
         // Column layout only.
         _zoomScale = 1;
         _zoomButton = [self buttonWithSymbol:@"plus.magnifyingglass" label:@"Reading zoom" action:@selector(toggleZoom)];
         _zoomButton.accessibilityIdentifier = @"tolkara.zoom";
-        _zoomButton.accessibilityHint = @"Enlarges part of the game, to read small text; tap again for the whole game. Hold to adjust: pinch to zoom and drag to move, then tap the check mark.";
+        _zoomButton.accessibilityHint = @"Enlarges part of the game, to read small text: pinch to zoom and drag to move, then tap the check mark. Tap again for the whole game.";
         _zoomButton.tag = -1;
         UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(zoomHeld:)];
         hold.minimumPressDuration = 0.4;
@@ -457,8 +457,9 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
     if (_zoomAdjusting) { [self finishAdjusting]; return; }
     if (_zoomScale > 1) { [self endZoom]; return; }
     if (![self canZoom]) return;
-    // The first time there is nothing remembered: choose now.
-    if (![self zoomToSaved]) [self startAdjusting];
+    // Back to the zoom last kept, ready to adjust: a tap of the check mark keeps it as it is.
+    [self zoomToSaved];
+    [self startAdjusting];
 }
 - (void)zoomHeld:(UILongPressGestureRecognizer *)hold {
     if (hold.state == UIGestureRecognizerStateBegan) [self adjustZoom];

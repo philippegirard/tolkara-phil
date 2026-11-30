@@ -108,12 +108,11 @@ double AKPointerSpeed(void);
 // a layout without the button. Opening the iOS keyboard keeps it on.
 @property (nonatomic) BOOL runLocked;
 // Reading zoom (the magnifier, column layouts only), for small text. Tapping
-// it enlarges the part of the game last chosen, and tapping again shows the
-// whole game. The first time, and whenever the magnifier is held, it opens
-// adjusting: touches on the game then only pinch (to zoom) and drag (to move)
-// the enlarged part, the point under the fingers staying under them, and a
-// tap of the magnifier (a check mark meanwhile) keeps that choice, which is
-// remembered for the next time. Zoomed, touches, the pointer and clicks
+// or holding it enlarges the part of the game last kept and opens adjusting:
+// touches on the game then only pinch (to zoom) and drag (to move) the
+// enlarged part, the point under the fingers staying under them, and a tap
+// of the magnifier (a check mark meanwhile) keeps that choice, which is
+// remembered for the next time; tapping it again shows the whole game. Zoomed, touches, the pointer and clicks
 // reach what is under the finger, as without it. It only transforms our view
 // of the game: the game still draws, and is told, its whole display. A layout
 // change or one without the button ends it.

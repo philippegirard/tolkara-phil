@@ -346,7 +346,7 @@
 // them; the check mark keeps it. Zoomed, the game's view keeps its size (the
 // display the game is told), points of the screen map back to the game's
 // under them and the stick stays under the finger. Off and on again, the
-// same zoom comes back without adjusting; holding the magnifier adjusts again.
+// same zoom comes back, adjusting; holding the magnifier adjusts too.
 - (void)zoomSelfTest:(UIView *)host controls:(AKTouchControls *)controls pass:(void (^)(NSString *))pass {
     for (NSString *key in @[AKZoomScaleDefaultsKey, AKZoomXDefaultsKey, AKZoomYDefaultsKey])
         [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
@@ -414,12 +414,19 @@
     CGPoint drawn = [host convertPoint:base.center toView:container];
     assert(!base.hidden && fabs(drawn.x - (frame.origin.x + finger.x)) < 0.5 && fabs(drawn.y - (frame.origin.y + finger.y)) < 0.5);
     [controls stickPhase:UITouchPhaseEnded at:finger];
-    // Off, then on: the same zoom, ready to use.
+    // Off, then on: the same zoom, adjusting; the check mark keeps it as it is.
     [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
     assert(controls.zoomScale == 1 && CGAffineTransformIsIdentity(host.transform) && !host.layer.mask && CGRectEqualToRect(host.frame, frame));
     [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
-    assert(!controls.zoomAdjusting && fabs(controls.zoomScale - chosen) < 0.001);
+    assert(controls.zoomAdjusting && !hint.hidden && fabs(controls.zoomScale - chosen) < 0.001);
     assert(fabs(host.transform.tx - placed.tx) < 0.5 && fabs(host.transform.ty - placed.ty) < 0.5);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(!controls.zoomAdjusting && fabs(controls.zoomScale - chosen) < 0.001);
+    // Holding it while off: the same zoom, adjusting.
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [controls adjustZoom];
+    assert(controls.zoomAdjusting && fabs(controls.zoomScale - chosen) < 0.001 && fabs(host.transform.tx - placed.tx) < 0.5);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
     // Holding the magnifier adjusts again, zoomed or not; its tap keeps it.
     [controls adjustZoom];
     assert(controls.zoomAdjusting && !hint.hidden);
