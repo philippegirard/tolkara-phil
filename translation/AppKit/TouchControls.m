@@ -74,10 +74,40 @@ AKTouchLayout AKTouchLayoutFor(CGSize size, UIEdgeInsets safe, CGRect strip) {
     return layout;
 }
 
+NSString *const AKZoomScaleDefaultsKey = @"AKTouchZoomScale";
+NSString *const AKZoomXDefaultsKey = @"AKTouchZoomX";
+NSString *const AKZoomYDefaultsKey = @"AKTouchZoomY";
+CGPoint AKZoomFocusFor(CGPoint game, CGPoint screen, CGPoint middle, CGFloat scale) {
+    return CGPointMake(game.x - (screen.x - middle.x) / scale, game.y - (screen.y - middle.y) / scale);
+}
+CGAffineTransform AKZoomTransform(CGSize size, CGFloat scale, CGPoint focus, CGRect *visible) {
+    if (!(scale > 1) || !(size.width > 0) || !(size.height > 0)) {
+        if (visible) *visible = CGRectMake(0, 0, MAX(0, size.width), MAX(0, size.height));
+        return CGAffineTransformIdentity;
+    }
+    CGFloat w = size.width / scale, h = size.height / scale;
+    CGFloat x = isfinite(focus.x) ? MAX(w / 2, MIN(size.width - w / 2, focus.x)) : size.width / 2;
+    CGFloat y = isfinite(focus.y) ? MAX(h / 2, MIN(size.height - h / 2, focus.y)) : size.height / 2;
+    if (visible) *visible = CGRectMake(x - w / 2, y - h / 2, w, h);
+    // UIKit applies a view's transform about its centre: the focus lands there.
+    return CGAffineTransformMake(scale, 0, 0, scale, -scale * (x - size.width / 2), -scale * (y - size.height / 2));
+}
+
 @implementation AKTouchControls {
     NSArray<UIButton *> *_columnButtons;   // in AKTouchLayout's order
     UIButton *_keyboardButton, *_trackpadButton, *_stickButton, *_jumpButton, *_escapeButton, *_tabButton, *_shiftButton, *_runButton;
     AKRunLock _runLock;
+    // Reading zoom: the magnifier, the middle of the part shown (the game
+    // view's coordinates), the mask that clips the enlarged game to its own
+    // frame, the hint shown while adjusting, and the fingers adjusting it:
+    // how many, their centre and spread (the container's coordinates).
+    UIButton *_zoomButton;
+    CGPoint _zoomFocus;
+    CALayer *_zoomMask;
+    UILabel *_zoomHint;
+    unsigned _adjustFingers;
+    CGPoint _adjustCentre;
+    CGFloat _adjustSpread;
     BOOL _shiftHeld;
     NSArray<UIButton *> *_quickButtons;
     unsigned _quickHeld;   // bit i: the key of the held button tagged i is down
@@ -254,8 +284,19 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
         _runButton.accessibilityHint = @"Holds W, forward, until tapped again: run while turning the camera or using the pointer. Pulling the stick back also stops.";
         _runButton.tag = -1;   // not a held key button
         [self updateRunButton];
-        _escapeButton.hidden = _tabButton.hidden = _shiftButton.hidden = _runButton.hidden = YES;
-        NSMutableArray<UIButton *> *columns = [NSMutableArray arrayWithObjects:_keyboardButton, _stickButton, _trackpadButton, _shiftButton, nil];
+        // Reading zoom: tap or hold to enlarge the part last chosen and adjust it.
+        // Column layout only.
+        _zoomScale = 1;
+        _zoomButton = [self buttonWithSymbol:@"plus.magnifyingglass" label:@"Reading zoom" action:@selector(toggleZoom)];
+        _zoomButton.accessibilityIdentifier = @"tolkara.zoom";
+        _zoomButton.accessibilityHint = @"Enlarges part of the game, to read small text: pinch to zoom and drag to move, then tap the check mark. Tap again for the whole game.";
+        _zoomButton.tag = -1;
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(zoomHeld:)];
+        hold.minimumPressDuration = 0.4;
+        [_zoomButton addGestureRecognizer:hold];
+        [self updateZoomButton];
+        _escapeButton.hidden = _tabButton.hidden = _shiftButton.hidden = _runButton.hidden = _zoomButton.hidden = YES;
+        NSMutableArray<UIButton *> *columns = [NSMutableArray arrayWithObjects:_keyboardButton, _stickButton, _trackpadButton, _shiftButton, _zoomButton, nil];
         [columns addObjectsFromArray:[quick subarrayWithRange:NSMakeRange(5, 5)]];
         [columns addObjectsFromArray:@[_escapeButton, _tabButton, _runButton]];
         [columns addObjectsFromArray:[quick subarrayWithRange:NSMakeRange(0, 5)]];
@@ -292,6 +333,7 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
     if (!memcmp(&_layout, &layout, sizeof layout)) return;
     _layout = layout;
     [self releaseQuickKeys];
+    [self endZoom];   // the game's view is about to change size
     [self setNeedsLayout];
 }
 - (void)layoutSubviews {
@@ -303,9 +345,10 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
         _trackpadButton.frame = CGRectMake(104, 0, 44, 44);
         _keyboardButton.frame = CGRectMake(156, 0, 44, 44);
         for (UIButton *button in _quickButtons) button.hidden = YES;
-        _escapeButton.hidden = _tabButton.hidden = _shiftButton.hidden = _runButton.hidden = YES;
+        _escapeButton.hidden = _tabButton.hidden = _shiftButton.hidden = _runButton.hidden = _zoomButton.hidden = YES;
         [self quickKeyUp:_shiftButton];
         self.runLocked = NO;   // no button to turn it off
+        [self endZoom];
         return;
     }
     // The columns stand where the layout put them, whatever this view's
@@ -324,6 +367,7 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
         // Under the open keyboard the run goes on (chat while running); below
         // the layout's own limit there is no button to stop it.
         if (!fits && button == _runButton && !self.keyboardVisible) self.runLocked = NO;
+        if (!fits && button == _zoomButton && !self.keyboardVisible) [self endZoom];
         button.hidden = !fits;
     }
 }
@@ -368,6 +412,174 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
 - (void)updateRunButton {
     _runButton.tintColor = _runLocked ? UIColor.systemCyanColor : UIColor.whiteColor;
     _runButton.accessibilityValue = _runLocked ? @"On" : @"Off";
+}
+// Reading zoom. The game's view itself is enlarged (its transform), so UIKit
+// reports touches and the pointer in its own coordinates, under the finger,
+// and the game, which draws and is told its whole display, needs nothing.
+// Only where the controls stand beside it, in its container: in the view
+// itself they would be enlarged with it.
+- (BOOL)canZoom {
+    UIView *host = self.gameView;
+    return host && self.superview && self.superview != host && self.vertical;
+}
+// The remembered zoom, if any, for a game view of this size.
+- (BOOL)savedZoom:(CGFloat *)scale focus:(CGPoint *)focus size:(CGSize)size {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSNumber *s = [defaults objectForKey:AKZoomScaleDefaultsKey], *x = [defaults objectForKey:AKZoomXDefaultsKey], *y = [defaults objectForKey:AKZoomYDefaultsKey];
+    if (![s isKindOfClass:NSNumber.class] || ![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]) return NO;
+    double sv = s.doubleValue, xv = x.doubleValue, yv = y.doubleValue;
+    if (!(sv >= AKZoomMinScale && sv <= AKZoomMaxScale) || !(xv >= 0 && xv <= 1) || !(yv >= 0 && yv <= 1)) return NO;
+    *scale = sv; *focus = CGPointMake(xv * size.width, yv * size.height);
+    return YES;
+}
+- (void)saveZoom {
+    CGSize size = self.gameView.bounds.size;
+    if (_zoomScale <= 1 || !(size.width > 0) || !(size.height > 0)) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:@(_zoomScale) forKey:AKZoomScaleDefaultsKey];
+    [defaults setObject:@(_zoomFocus.x / size.width) forKey:AKZoomXDefaultsKey];
+    [defaults setObject:@(_zoomFocus.y / size.height) forKey:AKZoomYDefaultsKey];
+}
+// Enlarges the part last chosen, or the middle at the first scale. Returns
+// whether one had been chosen.
+- (BOOL)zoomToSaved {
+    CGSize size = self.gameView.bounds.size;
+    CGFloat scale = AKZoomDefaultScale;
+    CGPoint focus = CGPointMake(size.width / 2, size.height / 2);
+    BOOL saved = [self savedZoom:&scale focus:&focus size:size];
+    BOOL was = _zoomScale > 1;
+    _zoomScale = scale; _zoomFocus = focus;
+    [self applyZoom];
+    if (!was) AKLog(@"reading zoom on scale=%.2f", _zoomScale);
+    return saved;
+}
+- (void)toggleZoom {
+    if (_zoomAdjusting) { [self finishAdjusting]; return; }
+    if (_zoomScale > 1) { [self endZoom]; return; }
+    if (![self canZoom]) return;
+    // Back to the zoom last kept, ready to adjust: a tap of the check mark keeps it as it is.
+    [self zoomToSaved];
+    [self startAdjusting];
+}
+- (void)zoomHeld:(UILongPressGestureRecognizer *)hold {
+    if (hold.state == UIGestureRecognizerStateBegan) [self adjustZoom];
+}
+- (void)adjustZoom {
+    if (_zoomAdjusting || ![self canZoom]) return;
+    if (_zoomScale <= 1) [self zoomToSaved];
+    [self startAdjusting];
+}
+// Adjusting needs the game's touches, which the controls see in trackpad mode only.
+- (void)startAdjusting {
+    if (_zoomScale <= 1 || !self.trackpadEnabled) return;
+    [self cancelTouches];
+    _zoomAdjusting = YES;
+    _adjustFingers = 0;
+    [self updateZoomButton];
+}
+- (void)finishAdjusting {
+    if (!_zoomAdjusting) return;
+    _zoomAdjusting = NO;
+    [self saveZoom];
+    [self updateZoomButton];
+}
+- (void)zoomAt:(CGPoint)point {
+    if (![self canZoom]) return;
+    CGFloat scale = AKZoomDefaultScale;
+    CGPoint ignored;
+    [self savedZoom:&scale focus:&ignored size:self.gameView.bounds.size];
+    BOOL was = _zoomScale > 1;
+    _zoomScale = scale;
+    _zoomFocus = point;
+    [self applyZoom];
+    if (!was) AKLog(@"reading zoom on scale=%.2f", _zoomScale);
+}
+- (void)endZoom {
+    BOOL was = _zoomScale > 1;
+    [self finishAdjusting];
+    _zoomScale = 1;
+    [self applyZoom];
+    if (was) AKLog(@"reading zoom off");
+}
+- (void)applyZoom {
+    UIView *host = self.gameView;
+    if (host && _zoomScale > 1) {
+        CGRect visible;
+        host.transform = AKZoomTransform(host.bounds.size, _zoomScale, _zoomFocus, &visible);
+        _zoomFocus = CGPointMake(CGRectGetMidX(visible), CGRectGetMidY(visible));
+        if (!_zoomMask) { _zoomMask = [CALayer layer]; _zoomMask.backgroundColor = UIColor.blackColor.CGColor; }
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        _zoomMask.frame = visible;   // in the view's own coordinates: enlarged with it to its frame
+        host.layer.mask = _zoomMask;
+        [CATransaction commit];
+    } else if (host && (!CGAffineTransformIsIdentity(host.transform) || host.layer.mask == _zoomMask)) {
+        host.transform = CGAffineTransformIdentity;
+        if (host.layer.mask == _zoomMask) host.layer.mask = nil;
+    }
+    // A stick drawn in the game's view keeps its size and place on the screen.
+    if (_stickBase) [self drawStick];
+    [self updateZoomButton];
+}
+// Pinch and drag, as on a map: the point of the game under the fingers'
+// centre stays under it while they move apart, together or along.
+- (void)zoomFingers:(unsigned)fingers at:(CGPoint)centre spread:(CGFloat)spread {
+    if (!_zoomAdjusting || _zoomScale <= 1) return;
+    UIView *host = self.gameView, *container = host.superview;
+    if (fingers != _adjustFingers) {
+        _adjustFingers = fingers; _adjustCentre = centre; _adjustSpread = spread;
+        if (!fingers) [self saveZoom];
+        return;
+    }
+    if (!fingers || !container) return;
+    CGPoint game = [container convertPoint:_adjustCentre toView:host];
+    CGFloat scale = _zoomScale;
+    if (fingers >= 2 && _adjustSpread > 8 && spread > 8)
+        scale = MAX(AKZoomMinScale, MIN(AKZoomMaxScale, scale * spread / _adjustSpread));
+    _zoomScale = scale;
+    _zoomFocus = AKZoomFocusFor(game, centre, host.center, scale);
+    [self applyZoom];
+    _adjustCentre = centre; _adjustSpread = spread;
+}
+- (void)updateZoomButton {
+    BOOL zoomed = _zoomScale > 1;
+    _zoomButton.tintColor = _zoomAdjusting ? UIColor.systemYellowColor : zoomed ? UIColor.systemCyanColor : UIColor.whiteColor;
+    NSString *symbol = _zoomAdjusting ? @"checkmark" : zoomed ? @"minus.magnifyingglass" : @"plus.magnifyingglass";
+    [_zoomButton setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    _zoomButton.accessibilityValue = _zoomAdjusting ? @"Adjusting" : zoomed ? [NSString stringWithFormat:@"%.1f times", _zoomScale] : @"Off";
+    if (_zoomAdjusting && !_zoomHint) {
+        _zoomHint = [UILabel new];
+        _zoomHint.text = @"Pinch to zoom · Drag to move · Tap ✓ when done";
+        _zoomHint.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        _zoomHint.textColor = UIColor.whiteColor;
+        _zoomHint.textAlignment = NSTextAlignmentCenter;
+        _zoomHint.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.6];
+        _zoomHint.layer.cornerRadius = 15;
+        _zoomHint.clipsToBounds = YES;
+        _zoomHint.userInteractionEnabled = NO;
+        [self addSubview:_zoomHint];
+    }
+    _zoomHint.hidden = !_zoomAdjusting;
+    if (_zoomAdjusting) {
+        CGSize fit = [_zoomHint sizeThatFits:CGSizeMake(CGFLOAT_MAX, 30)];
+        CGRect game = _layout.game;
+        _zoomHint.frame = CGRectMake(floor(CGRectGetMidX(game) - (fit.width + 28) / 2), 12, fit.width + 28, 30);
+    }
+}
+// A point of the game's view as it appears on the screen, as though it were
+// not enlarged (the stick's coordinates), and back.
+- (CGPoint)unzoomedPoint:(CGPoint)point {
+    UIView *host = self.gameView ?: self.superview;
+    if (_zoomScale <= 1 || !host) return point;
+    CGPoint mid = CGPointMake(host.bounds.size.width / 2, host.bounds.size.height / 2);
+    CGPoint d = CGPointApplyAffineTransform(CGPointMake(point.x - mid.x, point.y - mid.y), host.transform);
+    return CGPointMake(mid.x + d.x, mid.y + d.y);
+}
+- (CGPoint)zoomedPoint:(CGPoint)point {
+    UIView *host = self.gameView ?: self.superview;
+    if (_zoomScale <= 1 || !host) return point;
+    CGPoint mid = CGPointMake(host.bounds.size.width / 2, host.bounds.size.height / 2);
+    CGPoint d = CGPointApplyAffineTransform(CGPointMake(point.x - mid.x, point.y - mid.y), CGAffineTransformInvert(host.transform));
+    return CGPointMake(mid.x + d.x, mid.y + d.y);
 }
 - (void)setStickEnabled:(BOOL)enabled {
     [self cancelTouches];
@@ -549,14 +761,41 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
     // UIKit can report one event's touches to several handlers (began and
     // moved), so the same event may arrive twice; each step is idempotent.
     UIView *host = self.gameView ?: self.superview;
+    // Adjusting the zoom: touches on the game only pinch and drag it.
+    if (_zoomAdjusting) {
+        UIView *space = host.superview ?: host;
+        CGPoint points[16];
+        unsigned fingers = 0;
+        CGPoint centre = CGPointZero;
+        for (UITouch *touch in event.allTouches) {
+            if (touch.type != UITouchTypeDirect || touch.view != host || fingers == 16) continue;
+            if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) continue;
+            points[fingers] = [touch locationInView:space];
+            centre.x += points[fingers].x; centre.y += points[fingers].y; fingers++;
+        }
+        CGFloat spread = 0;
+        if (fingers) {
+            centre.x /= fingers; centre.y /= fingers;
+            for (unsigned i = 0; i < fingers; i++) spread += hypot(points[i].x - centre.x, points[i].y - centre.y);
+            spread /= fingers;
+        }
+        [self zoomFingers:fingers at:centre spread:spread];
+        // A finger still down when adjusting ends never reaches the game.
+        for (UITouch *touch in event.allTouches)
+            if (touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) [_ignoredTouches addObject:touch];
+        return;
+    }
     unsigned count = 0;
     CGPoint center = CGPointZero;
     for (UITouch *touch in event.allTouches) {
         if (touch.type != UITouchTypeDirect || touch.view != host) continue;
         BOOL over = touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled;
         CGPoint point = [touch locationInView:host];
+        // The stick goes by where the finger is on the screen, enlarged or not:
+        // the left half of the game's frame, its reach in screen points.
+        CGPoint screen = [self unzoomedPoint:point];
         if (touch == _stickTouch) {
-            [self stickPhase:touch.phase at:point];
+            [self stickPhase:touch.phase at:screen];
             if (over) _stickTouch = nil;
             continue;
         }
@@ -566,9 +805,9 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
         }
         if (over) continue;
         // Where a touch lands decides its half for the rest of its life.
-        if (touch.phase == UITouchPhaseBegan && self.stickEnabled && point.x < host.bounds.size.width / 2) {
+        if (touch.phase == UITouchPhaseBegan && self.stickEnabled && screen.x < host.bounds.size.width / 2) {
             if (_stickTouch) [_ignoredTouches addObject:touch];
-            else { _stickTouch = touch; [self stickPhase:UITouchPhaseBegan at:point]; }
+            else { _stickTouch = touch; [self stickPhase:UITouchPhaseBegan at:screen]; }
             continue;
         }
         center.x += point.x; center.y += point.y; count++;
@@ -665,8 +904,12 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
     }
     _stickBase.hidden = _stickKnob.hidden = !_stick.active;
     if (!_stick.active) return;
-    _stickBase.center = CGPointMake(_stick.originX, _stick.originY);
-    _stickKnob.center = CGPointMake(_stick.x, _stick.y);
+    // Its points are the screen's (unzoomedPoint): an enlarged view draws it
+    // shrunk by as much, where the finger is.
+    CGAffineTransform shrink = _zoomScale > 1 ? CGAffineTransformMakeScale(1 / _zoomScale, 1 / _zoomScale) : CGAffineTransformIdentity;
+    _stickBase.transform = _stickKnob.transform = shrink;
+    _stickBase.center = [self zoomedPoint:CGPointMake(_stick.originX, _stick.originY)];
+    _stickKnob.center = [self zoomedPoint:CGPointMake(_stick.x, _stick.y)];
     _stickKnob.backgroundColor = _stick.directions ? [UIColor.systemCyanColor colorWithAlphaComponent:0.5] :
                                                      [UIColor.blackColor colorWithAlphaComponent:0.45];
 }
@@ -690,6 +933,8 @@ static NSString *AKQuickKeyCharacters(NSInteger index) {
 - (void)suspendInput:(NSNotification *)notification {
     if (self.keyboardVisible) AKLog(@"touch controls suspended reason=%@", notification ? notification.name : @"removed from window");
     [self cancelTouches];
+    // A zoom stays while the app is away (to look something up); adjusting ends, kept.
+    [self finishAdjusting];
     [self releaseQuickKeys];
     self.runLocked = NO;
     _pad = (AKTrackpad){0};

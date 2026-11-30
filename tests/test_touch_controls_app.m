@@ -299,7 +299,10 @@
               runLock, layoutName);
         exit(EXIT_SUCCESS);
     };
-    if (!controls.vertical) { assert(run.hidden && !controls.runLocked); pass(@"no run lock in the row"); return; }
+    if (!controls.vertical) {
+        assert(run.hidden && !controls.runLocked && [[controls valueForKey:@"_zoomButton"] isHidden]);
+        pass(@"no run lock or reading zoom in the row"); return;
+    }
     // Right side, in key 1's column, just above it.
     NSArray<UIButton *> *quick = [controls valueForKey:@"_quickButtons"];
     assert(!run.hidden && CGRectGetMidX(run.frame) == CGRectGetMidX(quick[0].frame) && CGRectGetMaxY(run.frame) < CGRectGetMinY(quick[0].frame));
@@ -332,9 +335,113 @@
         assert(!controls.runLocked);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 3), dispatch_get_main_queue(), ^{
             assert(!view.keysDown.count);
-            pass(@"run lock held through the stick and a click, stopped by pulling back and by leaving");
+            [self zoomSelfTest:host controls:controls pass:^(NSString *zoom) {
+                pass([@"run lock held through the stick and a click, stopped by pulling back and by leaving; " stringByAppendingString:zoom]);
+            }];
         });
     });
+}
+// Reading zoom. The first tap enlarges the middle and opens adjusting: a pinch
+// zooms and a drag moves, the game's point under the fingers staying under
+// them; the check mark keeps it. Zoomed, the game's view keeps its size (the
+// display the game is told), points of the screen map back to the game's
+// under them and the stick stays under the finger. Off and on again, the
+// same zoom comes back, adjusting; holding the magnifier adjusts too.
+- (void)zoomSelfTest:(UIView *)host controls:(AKTouchControls *)controls pass:(void (^)(NSString *))pass {
+    for (NSString *key in @[AKZoomScaleDefaultsKey, AKZoomXDefaultsKey, AKZoomYDefaultsKey])
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    UIButton *zoom = [controls valueForKey:@"_zoomButton"];
+    UIView *container = host.superview;
+    CGRect frame = host.frame;
+    CGSize size = host.bounds.size;
+    CGPoint middle = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    assert(!zoom.hidden && CGRectGetMidX(zoom.frame) < container.bounds.size.width / 2 && controls.trackpadEnabled);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(controls.zoomAdjusting && controls.zoomScale == AKZoomDefaultScale && [zoom.accessibilityValue isEqual:@"Adjusting"]);
+    UILabel *hint = [controls valueForKey:@"_zoomHint"];
+    assert(hint && !hint.hidden && CGRectGetMidX(hint.frame) == floor(CGRectGetMidX(frame) - hint.frame.size.width / 2) + hint.frame.size.width / 2);
+    CGPoint shown = [host convertPoint:CGPointMake(size.width / 2, size.height / 2) toView:container];
+    assert(fabs(shown.x - middle.x) < 0.5 && fabs(shown.y - middle.y) < 0.5);
+    // Pinch apart by half as much again, around a point left of the middle.
+    CGPoint pinch = CGPointMake(middle.x - 60, middle.y + 20);
+    CGPoint under = [container convertPoint:pinch toView:host];
+    [controls zoomFingers:2 at:pinch spread:50];
+    [controls zoomFingers:2 at:pinch spread:75];
+    assert(fabs(controls.zoomScale - 3) < 0.001);
+    CGPoint still = [host convertPoint:under toView:container];
+    assert(fabs(still.x - pinch.x) < 0.5 && fabs(still.y - pinch.y) < 0.5);
+    // A second finger lifting starts the drag from where the first one is.
+    CGPoint drag = CGPointMake(middle.x, middle.y);
+    [controls zoomFingers:1 at:drag spread:0];
+    under = [container convertPoint:drag toView:host];
+    [controls zoomFingers:1 at:CGPointMake(drag.x + 30, drag.y - 12) spread:0];
+    still = [host convertPoint:under toView:container];
+    assert(fabs(still.x - (drag.x + 30)) < 0.5 && fabs(still.y - (drag.y - 12)) < 0.5 && fabs(controls.zoomScale - 3) < 0.001);
+    [controls zoomFingers:0 at:CGPointZero spread:0];
+    // Pinching never goes past the limits.
+    [controls zoomFingers:2 at:drag spread:20];
+    [controls zoomFingers:2 at:drag spread:400];
+    assert(controls.zoomScale == AKZoomMaxScale);
+    [controls zoomFingers:2 at:drag spread:400];
+    [controls zoomFingers:2 at:drag spread:10];
+    assert(controls.zoomScale == AKZoomMinScale);
+    [controls zoomFingers:0 at:CGPointZero spread:0];
+    [controls zoomFingers:2 at:drag spread:30];
+    [controls zoomFingers:2 at:drag spread:75];
+    [controls zoomFingers:0 at:CGPointZero spread:0];
+    CGFloat chosen = controls.zoomScale;
+    assert(fabs(chosen - 2.5 * AKZoomMinScale) < 0.001);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(!controls.zoomAdjusting && hint.hidden && controls.zoomScale == chosen);
+    CGAffineTransform placed = host.transform;
+    // Zoomed: screen points map back to the game's under them, by the scale.
+    CGPoint a = [container convertPoint:middle toView:host], b = [container convertPoint:CGPointMake(middle.x + 20, middle.y - 10) toView:host];
+    assert(fabs((b.x - a.x) * chosen - 20) < 0.5 && fabs((b.y - a.y) * chosen + 10) < 0.5);
+    assert(host.layer.mask && fabs(host.layer.mask.frame.size.width - size.width / chosen) < 0.5);
+    assert(CGSizeEqualToSize(host.bounds.size, size) && CGSizeEqualToSize(NSScreen.mainScreen.frame.size, size));
+    // Zoomed but not adjusting, fingers reach the game again: the routing ignores this.
+    [controls zoomFingers:2 at:drag spread:10];
+    [controls zoomFingers:2 at:drag spread:80];
+    assert(controls.zoomScale == chosen);
+    // A layout pass keeps the zoom and the game's size and place.
+    [container setNeedsLayout]; [container layoutIfNeeded];
+    assert(controls.zoomScale == chosen && CGSizeEqualToSize(host.bounds.size, size) && CGPointEqualToPoint(host.center, middle));
+    // The stick is drawn where the finger is on the screen.
+    controls.stickEnabled = YES;
+    CGPoint finger = CGPointMake(size.width * 0.2, size.height * 0.6);
+    [controls stickPhase:UITouchPhaseBegan at:finger];
+    UIView *base = [controls valueForKey:@"_stickBase"];
+    CGPoint drawn = [host convertPoint:base.center toView:container];
+    assert(!base.hidden && fabs(drawn.x - (frame.origin.x + finger.x)) < 0.5 && fabs(drawn.y - (frame.origin.y + finger.y)) < 0.5);
+    [controls stickPhase:UITouchPhaseEnded at:finger];
+    // Off, then on: the same zoom, adjusting; the check mark keeps it as it is.
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(controls.zoomScale == 1 && CGAffineTransformIsIdentity(host.transform) && !host.layer.mask && CGRectEqualToRect(host.frame, frame));
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(controls.zoomAdjusting && !hint.hidden && fabs(controls.zoomScale - chosen) < 0.001);
+    assert(fabs(host.transform.tx - placed.tx) < 0.5 && fabs(host.transform.ty - placed.ty) < 0.5);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(!controls.zoomAdjusting && fabs(controls.zoomScale - chosen) < 0.001);
+    // Holding it while off: the same zoom, adjusting.
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [controls adjustZoom];
+    assert(controls.zoomAdjusting && fabs(controls.zoomScale - chosen) < 0.001 && fabs(host.transform.tx - placed.tx) < 0.5);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    // Holding the magnifier adjusts again, zoomed or not; its tap keeps it.
+    [controls adjustZoom];
+    assert(controls.zoomAdjusting && !hint.hidden);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(!controls.zoomAdjusting && controls.zoomScale > 1);
+    // Near an edge the part shown stays inside the game.
+    [controls zoomAt:CGPointMake(2, size.height - 2)];
+    CGRect visible = host.layer.mask.frame;
+    assert(fabs(visible.origin.x) < 0.001 && fabs(CGRectGetMaxY(visible) - size.height) < 0.001);
+    [zoom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [controls adjustZoom];
+    assert(controls.zoomAdjusting && controls.zoomScale > 1);
+    [controls endZoom];
+    assert(!controls.zoomAdjusting && hint.hidden && controls.zoomScale == 1 && CGAffineTransformIsIdentity(host.transform));
+    pass(@"reading zoom adjusted by pinch and drag, kept, restored, mapped touches back and ended");
 }
 @end
 

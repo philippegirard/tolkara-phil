@@ -520,7 +520,11 @@ static BOOL AKWindowInputDiagnostics(void) {
     if (parent == self) return;
     // The game draws only between the columns, and sees a display that size,
     // as a Mac whose screen ends where the columns begin.
-    if (!CGRectEqualToRect(self.frame, game)) self.frame = game;
+    // By bounds and centre: while the reading zoom enlarges this view (its
+    // transform), its frame is the enlarged one.
+    CGPoint middle = CGPointMake(CGRectGetMidX(game), CGRectGetMidY(game));
+    if (!CGSizeEqualToSize(self.bounds.size, game.size) || !CGPointEqualToPoint(self.bounds.origin, CGPointZero)) self.bounds = (CGRect){CGPointZero, game.size};
+    if (!CGPointEqualToPoint(self.center, middle)) self.center = middle;
     AKScreenSetGameSize(game.size.width, game.size.height);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
