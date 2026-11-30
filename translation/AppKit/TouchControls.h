@@ -53,9 +53,19 @@ AKTouchLayout AKTouchLayoutFor(CGSize size, UIEdgeInsets safe, CGRect strip);
 // shown never runs past the view's edges: `visible` (optional) gets it, in the
 // view's coordinates, its middle the focus moved inside them.
 CGAffineTransform AKZoomTransform(CGSize size, CGFloat scale, CGPoint focus, CGRect *visible);
-// The zoom levels the magnifier's menu offers; the first is the default.
-extern const CGFloat AKZoomScales[4];
+// Pinch and drag while adjusting: the focus that keeps `game`, a point of the
+// game's view, under `screen`, the fingers' centre, at `scale`, where the
+// middle of the game's frame on the screen is `middle` (both in the container).
+CGPoint AKZoomFocusFor(CGPoint game, CGPoint screen, CGPoint middle, CGFloat scale);
+// The zoom's limits and its first scale, before one is remembered.
+#define AKZoomDefaultScale 2.0
+#define AKZoomMinScale 1.2
+#define AKZoomMaxScale 5.0
+// The last zoom, remembered: its scale and its focus as fractions of the
+// game's width and height.
 extern NSString *const AKZoomScaleDefaultsKey;   // "AKTouchZoomScale"
+extern NSString *const AKZoomXDefaultsKey;       // "AKTouchZoomX"
+extern NSString *const AKZoomYDefaultsKey;       // "AKTouchZoomY"
 
 // Optional: the launcher's On-Screen Controls switch stores this Boolean.
 // Without a stored choice they are shown on iPhone and not on iPad.
@@ -97,16 +107,25 @@ double AKPointerSpeed(void);
 // steers; pulling it back turns the lock off, and so do leaving the app and
 // a layout without the button. Opening the iOS keyboard keeps it on.
 @property (nonatomic) BOOL runLocked;
-// Reading zoom (the magnifier, column layouts only), for small text: tapping it
-// and then the game enlarges the part around that point (zoomScale times, the
-// menu's level), so that a quest's text fills the screen. Touches, the pointer
-// and clicks still reach what is under the finger; dragging the magnifier
-// moves the part shown. Tapping it again shows the whole game. It only
-// transforms our view of the game: the game still draws, and is told, its
-// whole display. A layout change or one without the button ends it.
+// Reading zoom (the magnifier, column layouts only), for small text. Tapping
+// it enlarges the part of the game last chosen, and tapping again shows the
+// whole game. The first time, and whenever the magnifier is held, it opens
+// adjusting: touches on the game then only pinch (to zoom) and drag (to move)
+// the enlarged part, the point under the fingers staying under them, and a
+// tap of the magnifier (a check mark meanwhile) keeps that choice, which is
+// remembered for the next time. Zoomed, touches, the pointer and clicks
+// reach what is under the finger, as without it. It only transforms our view
+// of the game: the game still draws, and is told, its whole display. A layout
+// change or one without the button ends it.
 @property (nonatomic, readonly) CGFloat zoomScale;   // 1: not zoomed
-@property (nonatomic, readonly) BOOL zoomPicking;   // waiting for the touch that says where
-- (void)zoomAt:(CGPoint)point;   // in the game view's coordinates
+@property (nonatomic, readonly) BOOL zoomAdjusting;
+- (void)toggleZoom;   // the magnifier's tap
+- (void)adjustZoom;   // the magnifier held: zoom if needed, and adjust
+- (void)zoomAt:(CGPoint)point;   // the remembered scale around this point of the game's view
+// Adjusting's touch routing: `fingers` on the game, their centre and their
+// mean distance from it, in the container's coordinates (the screen's). A
+// change in the number of fingers starts again from where they are.
+- (void)zoomFingers:(unsigned)fingers at:(CGPoint)centre spread:(CGFloat)spread;
 - (void)endZoom;
 @property (nonatomic, readonly) BOOL keyboardVisible;
 // Where the buttons stand (AKTouchLayoutFor). In a column layout this view

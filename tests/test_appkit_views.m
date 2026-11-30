@@ -207,7 +207,14 @@ static void zoom_transform_tests(void) {
     t = AKZoomTransform(size, 1, CGPointMake(10, 10), &visible);
     assert(CGAffineTransformIsIdentity(t) && CGRectEqualToRect(visible, CGRectMake(0, 0, 800, 400)));
     assert(CGAffineTransformIsIdentity(AKZoomTransform(CGSizeZero, 2, CGPointZero, NULL)));
-    assert(AKZoomScales[0] == 2);
+    // Pinch and drag: the point under the fingers stays under them.
+    CGPoint kept = AKZoomFocusFor(CGPointMake(300, 150), CGPointMake(500, 250), CGPointMake(400, 200), 2);
+    assert(kept.x == 250 && kept.y == 125);
+    // Placed there, the game's point is at the fingers' centre (frame at the origin).
+    CGRect part;
+    t = AKZoomTransform(size, 2, kept, &part);
+    CGPoint on = CGPointApplyAffineTransform(CGPointMake(300 - 400, 150 - 200), t);
+    assert(on.x + 400 == 500 && on.y + 200 == 250);
 }
 
 int main(void) { @autoreleasepool {
